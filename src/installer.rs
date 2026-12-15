@@ -233,7 +233,7 @@ fn confirm_replacement(name: &str) -> Result<bool, String> {
     stdin
         .read_line(&mut input)
         .map_err(|e| format!("Cannot read confirmation: {}", e))?;
-    if input.trim().eq_ignore_ascii_case("yes") {
+    if ["yes", "y"].contains(&input.trim().to_lowercase().as_str()) {
         Ok(true)
     } else {
         log_warning("Installation cancelled.");
@@ -491,7 +491,7 @@ fn run_postinstall_command(cmd: &String, root: &Path) -> Result<(), String> {
         io::stdin()
             .read_line(&mut input)
             .map_err(|e| format!("Cannot read confirmation: {}", e))?;
-        if input.trim().to_lowercase() != "yes" {
+        if !["yes", "y"].contains(&input.trim().to_lowercase().as_str()) {
             return Err("Command execution aborted by user.".into());
         }
     }

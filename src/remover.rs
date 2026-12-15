@@ -65,7 +65,7 @@ pub fn remove(package: String) -> i32 {
         let mut input = String::new();
         match io::stdin().read_line(&mut input) {
             Ok(_) => {
-                if !input.trim().eq_ignore_ascii_case("yes") {
+                if !["yes", "y"].contains(&input.trim().to_lowercase().as_str()) {
                     log_warning("Removal cancelled.");
                     return 1;
                 }

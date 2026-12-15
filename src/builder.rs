@@ -95,7 +95,7 @@ fn parse_version(manifest: &mut Manifest, parent: &Path) -> Result<Manifest, Str
             io::stdin()
                 .read_line(&mut input)
                 .map_err(|e| format!("Cannot read confirmation: {}", e))?;
-            if input.trim().to_lowercase() != "yes" {
+            if !["yes", "y"].contains(&input.trim().to_lowercase().as_str()) {
                 return Err("Command execution aborted by user.".into());
             }
         }
@@ -898,7 +898,7 @@ fn run_prebuild_command(cmd: &String, manifest_file_path: &Path) -> Result<(), S
         io::stdin()
             .read_line(&mut input)
             .map_err(|e| format!("Cannot read confirmation: {}", e))?;
-        if input.trim().to_lowercase() != "yes" {
+        if !["yes", "y"].contains(&input.trim().to_lowercase().as_str()) {
             return Err("Command execution aborted by user.".into());
         }
     }
