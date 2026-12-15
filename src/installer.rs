@@ -463,9 +463,46 @@ fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> 
             ));
         }
     }
+    if let Some(script) = manifest.postinstall {
+        match run_postinstall_command(&script, &install_path) {
+            Ok(_) => {}
+            Err(err) => {
+                log_error(format!("Cannot run '{}': {}", &script, err));
+                log_log("To finish installation, you can run this later.");
+            }
+        };
+    }
     log_success("Installation completed successfully.");
     log_log(format!("Installed at: {}", install_path.display()));
     log_log(format!("Commands linked in: {}", bin_dir.display()));
+    Ok(())
+}
+fn run_postinstall_command(cmd: &String, root: &Path) -> Result<(), String> {
+    let command = cmd.replace("$PARENT", &root.to_string_lossy());
+    for attempt in 1..=2 {
+        print!(
+            "Confirmation ({}/2): Execute bash command `{}`? [yes]: ",
+            attempt, command
+        );
+        io::stdout()
+            .flush()
+            .map_err(|e| format!("Cannot flush confirmation prompt: {}", e))?;
+        let mut input = String::new();
+        io::stdin()
+            .read_line(&mut input)
+            .map_err(|e| format!("Cannot read confirmation: {}", e))?;
+        if input.trim().to_lowercase() != "yes" {
+            return Err("Command execution aborted by user.".into());
+        }
+    }
+    let status = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .status()
+        .expect("Failed to execute shell command");
+    if !status.success() {
+        return Err(format!("Command exited with error: {}", status));
+    }
     Ok(())
 }
 pub fn install(path: String) -> i32 {

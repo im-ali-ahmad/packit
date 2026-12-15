@@ -6,7 +6,7 @@ mod installer;
 mod installer_manifest;
 mod remover;
 mod utils;
-use std::{env, process::exit};
+use std::{env, fs, process::exit};
 use utils::*;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn print_help() {
@@ -106,7 +106,11 @@ fn main() {
                     if res.0 == 0
                         && let Some(f) = res.1
                     {
-                        exit(installer::install(f.to_string_lossy().to_string()));
+                        let e = installer::install(f.to_string_lossy().to_string());
+                        if e == 0 {
+                            let _ = fs::remove_file(f);
+                        }
+                        exit(e);
                     } else {
                         exit(1);
                     }

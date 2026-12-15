@@ -4,6 +4,7 @@ pub struct Manifest {
     pub commands: Vec<Command>,
     pub project: Project,
     pub hash: String,
+    pub postinstall: Option<String>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Command {

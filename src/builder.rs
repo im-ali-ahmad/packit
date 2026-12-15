@@ -21,6 +21,7 @@ struct Manifest {
     r#type: String,
     path: String,
     prebuild: Option<String>,
+    postinstall: Option<String>,
     files: Option<Files>,
     commands: Vec<Command>,
     project: Project,
@@ -390,6 +391,7 @@ fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
     log_log(format!("Project hash: {}", hash));
     let install_manifest = installer_manifest::Manifest {
         commands,
+        postinstall: manifest.postinstall.clone(),
         project: installer_manifest::Project {
             uid: manifest.project.uid.clone(),
             name: manifest.project.name.clone(),
