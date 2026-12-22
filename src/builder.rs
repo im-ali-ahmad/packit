@@ -1,4 +1,8 @@
-use crate::{installer_manifest, utils::*};
+use crate::{
+    installer::{BIN_DIR, INSTALL_DIR, install_package_from_dir},
+    installer_manifest,
+    utils::*,
+};
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use rayon::prelude::*;
 use reqwest::blocking::Client;
@@ -10,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tar::{Archive, Builder};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempDir};
 use walkdir::WalkDir;
 const MAX_ARCHIVE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_SIZE: u64 = 8 * 1024 * 1024 * 1024;
@@ -343,9 +347,9 @@ fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Resul
     log_success("Archive entries written successfully.");
     Ok(())
 }
-fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
+fn build_cache(src: &Path, manifest: &Manifest) -> Result<TempDir, String> {
     let started = Instant::now();
-    log_step("Creating package.");
+    log_step("Building package cache.");
     let src = src
         .canonicalize()
         .map_err(|e| format!("Cannot resolve source directory: {}", e))?;
@@ -357,11 +361,11 @@ fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
     {
         return Err("Invalid project UID or version.".into());
     }
-    let output_dir = src
-        .parent()
-        .ok_or_else(|| "Cannot resolve package output directory.".to_string())?
-        .to_path_buf();
-    let manifest_file = src.join("packit-manifest.toml");
+    let cache = tempfile::tempdir()
+        .map_err(|e| format!("Cannot create temporary cache directory: {}", e))?;
+    log_log(format!("Cache directory: {}", cache.path().display()));
+    copy_dir_content(&src, cache.path())?;
+    let manifest_file = cache.path().join("packit-manifest.toml");
     if manifest_file.exists() {
         log_warning("Removing previous installer manifest.");
         fs::remove_file(&manifest_file)
@@ -374,7 +378,7 @@ fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
             "Checking command '{}': {}",
             command.name, command.file
         ));
-        let command_path = resolve_path(&src, &command.file)?;
+        let command_path = resolve_path(cache.path(), &command.file)?;
         if !command_path.is_file() {
             return Err(format!(
                 "Command file '{}' is not a regular file.",
@@ -387,7 +391,8 @@ fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
         });
     }
     log_step("Calculating project hash.");
-    let hash = hash_directory(&src).map_err(|e| format!("Cannot hash project directory: {}", e))?;
+    let hash = hash_directory(cache.path())
+        .map_err(|e| format!("Cannot hash project directory: {}", e))?;
     log_log(format!("Project hash: {}", hash));
     let install_manifest = installer_manifest::Manifest {
         commands,
@@ -410,6 +415,32 @@ fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
         "Installer manifest created: '{}'.",
         manifest_file.display()
     ));
+    log_success(format!(
+        "Cache built in {}.",
+        format_duration(started.elapsed())
+    ));
+    Ok(cache)
+}
+fn archive_cache(src: &Path, output_dir: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
+    let started = Instant::now();
+    log_step("Creating package archive.");
+    let src = src
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve cache directory: {}", e))?;
+    if !src.is_dir() {
+        return Err("Cache path must be a directory.".into());
+    }
+    if !valid_filename_component(&manifest.project.uid)
+        || !valid_filename_component(&manifest.project.version)
+    {
+        return Err("Invalid project UID or version.".into());
+    }
+    let output_dir = output_dir
+        .canonicalize()
+        .map_err(|e| format!("Cannot resolve package output directory: {}", e))?;
+    if !output_dir.is_dir() {
+        return Err("Package output path must be a directory.".into());
+    }
     let output_path = output_dir.join(format!(
         "{}-{}.pack",
         manifest.project.uid, manifest.project.version
@@ -445,6 +476,14 @@ fn pack_folder(src: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
         format_duration(started.elapsed())
     ));
     Ok(output_path)
+}
+fn install_package(src: TempDir, _manifest: &Manifest) -> Result<(), String> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| "Cannot determine HOME directory.".to_string())?;
+    let install_root = home.join(INSTALL_DIR);
+    let bin_dir = home.join(BIN_DIR);
+    install_package_from_dir(src, &install_root, &bin_dir)
 }
 fn prepare_output_dir(path: &Path) -> Result<(), String> {
     log_step(format!("Preparing output directory '{}'.", path.display()));
@@ -538,7 +577,11 @@ fn build_project_contents(
     ));
     Ok(())
 }
-fn build_project_local(manifest: &Manifest, manifest_file_path: &Path) -> (i32, Option<PathBuf>) {
+fn build_project_local(
+    manifest: &Manifest,
+    manifest_file_path: &Path,
+    direct_install: bool,
+) -> i32 {
     let started = Instant::now();
     log_step("Starting local project build.");
     let project_path = match manifest_file_path
@@ -553,11 +596,11 @@ fn build_project_local(manifest: &Manifest, manifest_file_path: &Path) -> (i32, 
         Ok(path) => path,
         Err(e) => {
             log_error(e);
-            return (1, None);
+            return 1;
         }
     };
     let out_path = project_path.join("packit.out");
-    let result = (|| -> Result<PathBuf, String> {
+    let result = (|| -> Result<Option<PathBuf>, String> {
         if !project_path.is_dir() {
             return Err(format!(
                 "Project '{}' is not a directory.",
@@ -568,24 +611,36 @@ fn build_project_local(manifest: &Manifest, manifest_file_path: &Path) -> (i32, 
         let mut local_manifest = manifest.clone();
         let local_manifest = parse_version(&mut local_manifest, &project_path)?;
         build_project_contents(&local_manifest, &project_path, &out_path)?;
-        pack_folder(&out_path, &local_manifest)
+        let cache = build_cache(&out_path, &local_manifest)?;
+        if direct_install {
+            install_package(cache, &local_manifest)?;
+            Ok(None)
+        } else {
+            archive_cache(cache.path(), &project_path, &local_manifest).map(Some)
+        }
     })();
     let cleanup_result = cleanup_output_dir(&out_path);
     match (result, cleanup_result) {
-        (Ok(path), Ok(())) => {
+        (Ok(package), Ok(())) => {
             log_success("Build completed successfully.");
-            log_log(format!("Package created: {}", path.display()));
+            if let Some(path) = package {
+                log_log(format!("Package created: {}", path.display()));
+            } else {
+                log_success("Direct installation completed.");
+            }
             log_log(format!(
                 "Total build time: {}.",
                 format_duration(started.elapsed())
             ));
-            (0, path.clone().into())
+            0
         }
-        (Ok(path), Err(e)) => {
+        (Ok(package), Err(e)) => {
             log_warning("Build completed with cleanup error.");
-            log_log(format!("Package created: {}", path.display()));
+            if let Some(path) = package {
+                log_log(format!("Package created: {}", path.display()));
+            }
             log_error(e);
-            (1, None)
+            1
         }
         (Err(e), cleanup) => {
             log_error(format!("Build failed: {}", e));
@@ -596,7 +651,7 @@ fn build_project_local(manifest: &Manifest, manifest_file_path: &Path) -> (i32, 
                 "Elapsed time: {}.",
                 format_duration(started.elapsed())
             ));
-            (1, None)
+            1
         }
     }
 }
@@ -649,7 +704,8 @@ fn build_from_archive(
     manifest: &Manifest,
     archive_path: &Path,
     out_path: &Path,
-) -> Result<PathBuf, String> {
+    direct_install: bool,
+) -> Result<Option<PathBuf>, String> {
     log_step("Preparing archive build.");
     if !archive_path.is_file() {
         return Err(format!(
@@ -688,7 +744,7 @@ fn build_from_archive(
     log_success("Archive extracted successfully.");
     let mut local_manifest = manifest.clone();
     let local_manifest = parse_version(&mut local_manifest, &extracted_path)?;
-    let build_result = (|| -> Result<PathBuf, String> {
+    let build_result = (|| -> Result<Option<PathBuf>, String> {
         let mut build_manifest = local_manifest.clone();
         build_manifest.files = Some(Files {
             base: ".".to_string(),
@@ -696,11 +752,23 @@ fn build_from_archive(
         });
         log_step("Preparing extracted project files.");
         build_project_contents(&build_manifest, &extracted_path, out_path)?;
-        log_step("Creating package from extracted project.");
-        pack_folder(out_path, &build_manifest)
+        let cache = build_cache(out_path, &build_manifest)?;
+        if direct_install {
+            install_package(cache, &build_manifest)?;
+            Ok(None)
+        } else {
+            archive_cache(
+                cache.path(),
+                out_path
+                    .parent()
+                    .ok_or_else(|| "Cannot resolve package output directory.".to_string())?,
+                &build_manifest,
+            )
+            .map(Some)
+        }
     })();
     let cleanup_result = cleanup_output_dir(out_path);
-    let package = match (build_result, cleanup_result) {
+    let result = match (build_result, cleanup_result) {
         (Ok(package), Ok(())) => package,
         (Ok(_), Err(e)) => return Err(e),
         (Err(e), Ok(())) => return Err(e),
@@ -709,12 +777,12 @@ fn build_from_archive(
         }
     };
     log_success("Archive build completed successfully.");
-    Ok(package)
+    Ok(result)
 }
-fn build_tar_local(manifest: &Manifest) -> (i32, Option<PathBuf>) {
+fn build_tar_local(manifest: &Manifest, direct_install: bool) -> i32 {
     let started = Instant::now();
     log_step("Starting local TAR build.");
-    let result = (|| -> Result<PathBuf, String> {
+    let result = (|| -> Result<Option<PathBuf>, String> {
         let archive_path = Path::new(&manifest.path);
         let archive_path = if archive_path.is_absolute() {
             archive_path.to_path_buf()
@@ -736,25 +804,29 @@ fn build_tar_local(manifest: &Manifest) -> (i32, Option<PathBuf>) {
             "Final package will be saved in: {}",
             parent.display()
         ));
-        build_from_archive(manifest, &archive_path, &out_path)
+        build_from_archive(manifest, &archive_path, &out_path, direct_install)
     })();
     match result {
-        Ok(path) => {
+        Ok(package) => {
             log_success("Local TAR build completed successfully.");
-            log_log(format!("Package created: {}", path.display()));
+            if let Some(path) = package {
+                log_log(format!("Package created: {}", path.display()));
+            } else {
+                log_success("Direct installation completed.");
+            }
             log_log(format!(
                 "Total build time: {}.",
                 format_duration(started.elapsed())
             ));
-            (0, path.clone().into())
+            0
         }
         Err(e) => {
-            log_error(format!("Local TAR build failed: {}", e));
+            log_error(format!("Build failed: {}", e));
             log_log(format!(
                 "Elapsed time: {}.",
                 format_duration(started.elapsed())
             ));
-            (1, None)
+            1
         }
     }
 }
@@ -834,10 +906,10 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
     log_success(format!("Download completed: {}.", format_size(downloaded)));
     Ok(downloaded)
 }
-fn build_tar_remote(manifest: &Manifest) -> (i32, Option<PathBuf>) {
+fn build_tar_remote(manifest: &Manifest, direct_install: bool) -> i32 {
     let started = Instant::now();
     log_step("Starting remote TAR build.");
-    let result = (|| -> Result<PathBuf, String> {
+    let result = (|| -> Result<Option<PathBuf>, String> {
         log_step("Configuring HTTP client.");
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(30))
@@ -855,25 +927,29 @@ fn build_tar_remote(manifest: &Manifest) -> (i32, Option<PathBuf>) {
         let out_path = cwd.join("packit.out");
         log_log(format!("Output directory: {}", out_path.display()));
         log_log(format!("Final package will be saved in: {}", cwd.display()));
-        build_from_archive(manifest, &archive_path, &out_path)
+        build_from_archive(manifest, &archive_path, &out_path, direct_install)
     })();
     match result {
-        Ok(path) => {
+        Ok(package) => {
             log_success("Remote TAR build completed successfully.");
-            log_log(format!("Package created: {}", path.display()));
+            if let Some(path) = package {
+                log_log(format!("Package created: {}", path.display()));
+            } else {
+                log_success("Direct installation completed.");
+            }
             log_log(format!(
                 "Total build time: {}.",
                 format_duration(started.elapsed())
             ));
-            (0, path.clone().into())
+            0
         }
         Err(e) => {
-            log_error(format!("Remote TAR build failed: {}", e));
+            log_error(format!("Build failed: {}", e));
             log_log(format!(
                 "Elapsed time: {}.",
                 format_duration(started.elapsed())
             ));
-            (1, None)
+            1
         }
     }
 }
@@ -912,10 +988,10 @@ fn run_prebuild_command(cmd: &String, manifest_file_path: &Path) -> Result<(), S
     }
     Ok(())
 }
-pub fn build(path: String) -> (i32, Option<PathBuf>) {
+pub fn build(path: String, direct_install: bool) -> i32 {
     let started = Instant::now();
     log_step("Packit build started.");
-    let result = (|| -> Result<(i32, Option<PathBuf>), String> {
+    let result = (|| -> Result<i32, String> {
         let (manifest, manifest_file_path) = parse_manifest(&path)?;
         if let Some(prebuild) = &manifest.prebuild {
             match run_prebuild_command(prebuild, &manifest_file_path) {
@@ -926,9 +1002,13 @@ pub fn build(path: String) -> (i32, Option<PathBuf>) {
             };
         }
         match manifest.r#type.as_str() {
-            "PROJECTLOCAL" => Ok(build_project_local(&manifest, &manifest_file_path)),
-            "TARLOCAL" => Ok(build_tar_local(&manifest)),
-            "TARREMOTE" => Ok(build_tar_remote(&manifest)),
+            "PROJECTLOCAL" => Ok(build_project_local(
+                &manifest,
+                &manifest_file_path,
+                direct_install,
+            )),
+            "TARLOCAL" => Ok(build_tar_local(&manifest, direct_install)),
+            "TARREMOTE" => Ok(build_tar_remote(&manifest, direct_install)),
             _ => Err(format!("Invalid package type '{}'.", manifest.r#type)),
         }
     })();
@@ -936,10 +1016,10 @@ pub fn build(path: String) -> (i32, Option<PathBuf>) {
         Ok(code) => code,
         Err(e) => {
             log_error(format!("Build failed: {}", e));
-            (1, None)
+            1
         }
     };
-    if code.0 == 0 {
+    if code == 0 {
         log_success(format!(
             "Packit finished successfully in {}.",
             format_duration(started.elapsed())
@@ -947,7 +1027,7 @@ pub fn build(path: String) -> (i32, Option<PathBuf>) {
     } else {
         log_error(format!(
             "Packit finished with exit code {} in {}.",
-            code.0,
+            code,
             format_duration(started.elapsed())
         ));
     }

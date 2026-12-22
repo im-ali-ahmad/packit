@@ -6,7 +6,7 @@ mod installer;
 mod installer_manifest;
 mod remover;
 mod utils;
-use std::{env, fs, process::exit};
+use std::{env, process::exit};
 use utils::*;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn print_help() {
@@ -102,21 +102,10 @@ fn main() {
                     if flag != "--install" {
                         argument_error("Invalid flag passed.");
                     }
-                    let res = builder::build(manifest.clone());
-                    if res.0 == 0
-                        && let Some(f) = res.1
-                    {
-                        let e = installer::install(f.to_string_lossy().to_string());
-                        if e == 0 {
-                            let _ = fs::remove_file(f);
-                        }
-                        exit(e);
-                    } else {
-                        exit(1);
-                    }
+                    exit(builder::build(manifest.clone(), true));
                 }
                 [manifest] => {
-                    exit(builder::build(manifest.clone()).0);
+                    exit(builder::build(manifest.clone(), false));
                 }
                 _ => {
                     argument_error("'build' uses one manifest file and optional '--install' flag.");

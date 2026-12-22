@@ -12,12 +12,12 @@ use std::{
     time::Duration,
 };
 use tar::Archive;
-use tempfile::Builder;
+use tempfile::{Builder, TempDir};
 use walkdir::WalkDir;
 const MAX_ARCHIVE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_SIZE: u64 = 8 * 1024 * 1024 * 1024;
-const INSTALL_DIR: &str = ".local/packit.opt";
-const BIN_DIR: &str = ".local/bin";
+pub const INSTALL_DIR: &str = ".local/packit.opt";
+pub const BIN_DIR: &str = ".local/bin";
 const INSTALL_MANIFEST: &str = "packit-manifest.toml";
 const DOWNLOAD_TIMEOUT: u64 = 300;
 const PROGRESS_INTERVAL: u64 = 1024 * 1024;
@@ -221,9 +221,12 @@ fn validate_commands(root: &Path, manifest: &Manifest) -> Result<(), String> {
     }
     Ok(())
 }
-fn confirm_replacement(name: &str) -> Result<bool, String> {
+fn confirm_replacement(name: &str, version: &str) -> Result<bool, String> {
     let stdin = io::stdin();
-    log_warning(format!("Package '{}' is already installed.", name));
+    log_warning(format!(
+        "Package '{}' v{} is already installed.",
+        name, version
+    ));
     print!("Confirm replacement [yes/no]: ");
     use std::io::Write;
     io::stdout()
@@ -307,6 +310,45 @@ fn prepare_links(
     }
     Ok(links)
 }
+fn copy_directory_contents(src: &Path, dst: &Path) -> Result<(), String> {
+    for entry in WalkDir::new(src).min_depth(1).follow_links(false) {
+        let entry = entry.map_err(|e| format!("Cannot walk cache directory: {}", e))?;
+        let relative = entry
+            .path()
+            .strip_prefix(src)
+            .map_err(|e| format!("Cannot resolve cache path: {}", e))?;
+        let destination = dst.join(relative);
+        if entry.file_type().is_dir() {
+            fs::create_dir_all(&destination).map_err(|e| {
+                format!("Cannot create directory '{}': {}", destination.display(), e)
+            })?;
+        } else if entry.file_type().is_file() {
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    format!("Cannot create directory '{}': {}", parent.display(), e)
+                })?;
+            }
+            fs::copy(entry.path(), &destination)
+                .map_err(|e| format!("Cannot copy '{}': {}", entry.path().display(), e))?;
+            let permissions = fs::metadata(entry.path())
+                .map_err(|e| format!("Cannot inspect '{}': {}", entry.path().display(), e))?
+                .permissions();
+            fs::set_permissions(&destination, permissions).map_err(|e| {
+                format!(
+                    "Cannot set permissions on '{}': {}",
+                    destination.display(),
+                    e
+                )
+            })?;
+        } else {
+            return Err(format!(
+                "Unsupported cache entry '{}'.",
+                entry.path().display()
+            ));
+        }
+    }
+    Ok(())
+}
 fn write_installed_manifest(
     install_path: &Path,
     bin_dir: &Path,
@@ -358,6 +400,15 @@ fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> 
     log_step("Extracting package.");
     extract_tar(archive_path, temp_dir.path())?;
     log_step("Reading installer manifest.");
+    install_package_from_dir(temp_dir, install_root, bin_dir)
+}
+pub fn install_package_from_dir(
+    temp_dir: TempDir,
+    install_root: &Path,
+    bin_dir: &Path,
+) -> Result<(), String> {
+    ensure_real_directory(install_root)?;
+    ensure_real_directory(bin_dir)?;
     let manifest = read_manifest(temp_dir.path())?;
     log_log(format!("Package: {}", manifest.project.name));
     log_log(format!("Version: {}", manifest.project.version));
@@ -380,11 +431,17 @@ fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> 
             return Err(format!("Cannot inspect installation: {}", e));
         }
     };
-    if old_install && !confirm_replacement(&manifest.project.name)? {
+    if old_install && !confirm_replacement(&manifest.project.name, &manifest.project.version)? {
         return Err("Installation cancelled.".into());
     }
     let links = prepare_links(bin_dir, &install_path, &manifest, old_install)?;
-    let staging_path = temp_dir.keep();
+    log_step("Preparing installation staging directory.");
+    let staging_dir = Builder::new()
+        .prefix("packit-staging-")
+        .tempdir_in(install_root)
+        .map_err(|e| format!("Cannot create staging directory: {}", e))?;
+    copy_directory_contents(temp_dir.path(), staging_dir.path())?;
+    let staging_path = staging_dir.keep();
     let backup_dir = if old_install {
         let backup = Builder::new()
             .prefix("packit-backup-")
@@ -464,13 +521,10 @@ fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> 
         }
     }
     if let Some(script) = manifest.postinstall {
-        match run_postinstall_command(&script, &install_path) {
-            Ok(_) => {}
-            Err(err) => {
-                log_error(format!("Cannot run '{}': {}", &script, err));
-                log_log("To finish installation, you can run this later.");
-            }
-        };
+        if let Err(err) = run_postinstall_command(&script, &install_path) {
+            log_error(format!("Cannot run '{}': {}", script, err));
+            log_log("To finish installation, you can run this later.");
+        }
     }
     log_success("Installation completed successfully.");
     log_log(format!("Installed at: {}", install_path.display()));
