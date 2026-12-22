@@ -1,4 +1,5 @@
 use colored::Colorize;
+use flate2::read::GzDecoder;
 use sha2::{
     Digest, Sha512, digest::array::Array, digest::consts::B0, digest::consts::B1,
     digest::typenum::UInt, digest::typenum::UTerm,
@@ -6,7 +7,7 @@ use sha2::{
 use std::{
     borrow::Cow,
     fs::{File, FileType},
-    io::{Error as IoError, Read, Result, Write, stdout},
+    io::{Cursor, Error as IoError, Read, Result, Write, stdout},
     path::{Path, PathBuf},
     result::Result as StdResult,
 };
@@ -97,4 +98,22 @@ pub fn progress(what: &str, percent: u8) {
         percent
     );
     let _ = stdout().flush();
+}
+pub fn open_archive(path: &Path) -> StdResult<Box<dyn Read + Send>, String> {
+    let mut file = File::open(path).map_err(|e| format!("Cannot open archive: {}", e))?;
+    let mut magic = [0u8; 6];
+    let count = file
+        .read(&mut magic)
+        .map_err(|e| format!("Cannot read archive header: {}", e))?;
+    let reader = Cursor::new(magic[..count].to_vec()).chain(file);
+    match &magic[..count] {
+        [0x1f, 0x8b, ..] => Ok(Box::new(GzDecoder::new(reader))),
+        [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00] => Ok(Box::new(xz2::read::XzDecoder::new(reader))),
+        [b'B', b'Z', b'h', ..] => Ok(Box::new(bzip2::read::BzDecoder::new(reader))),
+        [0x28, 0xb5, 0x2f, 0xfd] => Ok(Box::new(
+            zstd::stream::read::Decoder::new(reader)
+                .map_err(|e| format!("Invalid Zstandard archive: {}", e))?,
+        )),
+        _ => Ok(Box::new(reader)),
+    }
 }

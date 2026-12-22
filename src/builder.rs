@@ -3,7 +3,7 @@ use crate::{
     installer_manifest,
     utils::*,
 };
-use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+use flate2::{Compression, write::GzEncoder};
 use rayon::prelude::*;
 use reqwest::blocking::Client;
 use serde::Deserialize;
@@ -655,7 +655,7 @@ fn build_project_local(
         }
     }
 }
-fn validate_archive(archive: &mut Archive<GzDecoder<File>>) -> Result<u64, String> {
+fn validate_archive(archive: &mut Archive<Box<dyn Read + Send>>) -> Result<u64, String> {
     log_step("Validating archive entries.");
     let entries = archive
         .entries()
@@ -720,9 +720,7 @@ fn build_from_archive(
     log_log(format!("Archive: {}", archive_path.display()));
     log_log(format!("Archive size: {}", format_size(archive_size)));
     log_step("Checking archive integrity and safety.");
-    let archive_file =
-        File::open(archive_path).map_err(|e| format!("Cannot open archive: {}", e))?;
-    let decoder = GzDecoder::new(archive_file);
+    let decoder = open_archive(archive_path)?;
     let mut archive = Archive::new(decoder);
     validate_archive(&mut archive)?;
     log_step("Creating temporary extraction directory.");
@@ -734,9 +732,7 @@ fn build_from_archive(
         extracted_path.display()
     ));
     log_step("Extracting archive.");
-    let archive_file =
-        File::open(archive_path).map_err(|e| format!("Cannot reopen archive: {}", e))?;
-    let decoder = GzDecoder::new(archive_file);
+    let decoder = open_archive(archive_path)?;
     let mut archive = Archive::new(decoder);
     archive
         .unpack(&extracted_path)
