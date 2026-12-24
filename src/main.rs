@@ -6,13 +6,17 @@ mod installer;
 mod installer_manifest;
 mod remover;
 mod utils;
+
 use std::{env, process::exit};
 use utils::*;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 fn print_help() {
     println!(
         "\
 packit v{VERSION}
+
 A lightweight Linux package manager and package builder.
 
 USAGE:
@@ -45,11 +49,13 @@ EXAMPLES:
     packit help"
     );
 }
+
 fn argument_error(message: impl std::fmt::Display) -> ! {
     log_error(message);
     log_log("Use 'packit help' for usage.");
     exit(1);
 }
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     let Some(command) = args.get(1).map(String::as_str) else {
@@ -61,8 +67,10 @@ fn main() {
             if !arguments.is_empty() {
                 argument_error("Too many arguments for 'help'.");
             }
+
             print_help();
         }
+
         "version" => match arguments {
             [] => log_log(format!("Packit version: {VERSION}")),
             [flag] if flag == "--only-numbers" => println!("{VERSION}"),
@@ -78,6 +86,7 @@ fn main() {
                 path.clone(),
             ));
         }
+
         "init-tar-local" => {
             let [path] = arguments else {
                 argument_error("'init-tar-local' requires exactly one path argument.");
@@ -87,6 +96,7 @@ fn main() {
                 path.clone(),
             ));
         }
+
         "init-tar-remote" => {
             let [url] = arguments else {
                 argument_error("'init-tar-remote' requires exactly one URL argument.");
@@ -96,33 +106,41 @@ fn main() {
                 url.clone(),
             ));
         }
+
         "build" => {
             match arguments {
                 [manifest, flag] => {
                     if flag != "--install" {
                         argument_error("Invalid flag passed.");
                     }
+
                     exit(builder::build(manifest.clone(), true));
                 }
+
                 [manifest] => {
                     exit(builder::build(manifest.clone(), false));
                 }
+
                 _ => {
                     argument_error("'build' uses one manifest file and optional '--install' flag.");
                 }
             };
         }
+
         "install" => match arguments {
             [package] => exit(installer::install(package.clone())),
             [flag, url] if flag == "--remote" => {
                 exit(installer::install_remote(url.clone()));
             }
+
             [url, flag] if flag == "--remote" => {
                 exit(installer::install_remote(url.clone()));
             }
+
             [_, _] => {
                 argument_error("Invalid argument format for 'install' command.");
             }
+
             _ => {
                 argument_error("'install' requires a package file or a remote URL.");
             }
@@ -133,6 +151,7 @@ fn main() {
             };
             exit(remover::remove(package_uid.clone()));
         }
+
         "search" => match arguments {
             [package_uid] => exit(finder::find(package_uid.clone())),
             [] => finder::find_all(),
@@ -142,8 +161,10 @@ fn main() {
             if !arguments.is_empty() {
                 argument_error("'list' does not accept arguments.");
             }
+
             finder::find_all();
         }
+
         _ => {
             argument_error(format!("Unknown command '{command}'."));
         }

@@ -4,6 +4,7 @@ use sha2::{
     Digest, Sha512, digest::array::Array, digest::consts::B0, digest::consts::B1,
     digest::typenum::UInt, digest::typenum::UTerm,
 };
+
 use std::{
     borrow::Cow,
     fs::{File, FileType},
@@ -11,8 +12,10 @@ use std::{
     path::{Path, PathBuf},
     result::Result as StdResult,
 };
+
 use terminal_size::{Height, Width, terminal_size};
 use walkdir::{DirEntry, Error, WalkDir};
+
 pub fn hash_directory(root: &Path) -> Result<String> {
     let mut entries: Vec<DirEntry> = WalkDir::new(root)
         .follow_links(false)
@@ -49,31 +52,39 @@ pub fn hash_directory(root: &Path) -> Result<String> {
                 if count == 0 {
                     break;
                 }
+
                 hasher.update(&buffer[..count]);
             }
         }
     }
+
     let digest: Array<
         u8,
         UInt<UInt<UInt<UInt<UInt<UInt<UInt<UTerm, B1>, B0>, B0>, B0>, B0>, B0>, B0>,
     > = hasher.finalize();
     Ok(digest.iter().map(|b| format!("{:02x}", b)).collect())
 }
+
 pub fn log_success(message: impl std::fmt::Display) {
     println!("{} {}", "[SUCCESS]".green(), message);
 }
+
 pub fn log_error(message: impl std::fmt::Display) {
     println!("{} {}", "[ ERROR ]".red(), message);
 }
+
 pub fn log_warning(message: impl std::fmt::Display) {
     println!("{} {}", "[WARNING]".yellow(), message);
 }
+
 pub fn log_step(message: impl std::fmt::Display) {
     println!("{} {}", "[ STEP  ]".purple(), message);
 }
+
 pub fn log_log(message: impl std::fmt::Display) {
     println!("{} {}", "[ INFO  ]".blue(), message);
 }
+
 pub fn progress(what: &str, percent: u8) {
     let Some((Width(w), Height(_))) = terminal_size() else {
         return;
@@ -87,6 +98,7 @@ pub fn progress(what: &str, percent: u8) {
         let _ = stdout().flush();
         return;
     }
+
     let bar_width = w - overhead;
     let filled = (bar_width * percent as usize) / 100;
     let empty = bar_width - filled;
@@ -99,6 +111,7 @@ pub fn progress(what: &str, percent: u8) {
     );
     let _ = stdout().flush();
 }
+
 pub fn open_archive(path: &Path) -> StdResult<Box<dyn Read + Send>, String> {
     let mut file = File::open(path).map_err(|e| format!("Cannot open archive: {}", e))?;
     let mut magic = [0u8; 6];

@@ -6,6 +6,7 @@ use std::{
     io::{self, Write},
     path::{Component, Path, PathBuf},
 };
+
 fn is_safe_install_path(path: &Path, safe_roots: &[PathBuf]) -> bool {
     for install_root in safe_roots {
         if !path.is_absolute()
@@ -16,12 +17,14 @@ fn is_safe_install_path(path: &Path, safe_roots: &[PathBuf]) -> bool {
         {
             continue;
         }
+
         let mut current = install_root.to_path_buf();
         if let Ok(metadata) = fs::symlink_metadata(&current) {
             if metadata.file_type().is_symlink() {
                 continue;
             }
         }
+
         let relative = match path.strip_prefix(install_root) {
             Ok(relative) => relative,
             Err(_) => continue,
@@ -34,16 +37,21 @@ fn is_safe_install_path(path: &Path, safe_roots: &[PathBuf]) -> bool {
                     Ok(metadata) if metadata.file_type().is_symlink() => {
                         return false;
                     }
+
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+
                     Err(_) => return false,
                     _ => {}
                 }
             }
         }
+
         return true;
     }
+
     false
 }
+
 pub fn remove(package: String) -> i32 {
     let pack = match find_raw(package) {
         Ok(pack) => pack,
@@ -70,12 +78,14 @@ pub fn remove(package: String) -> i32 {
                     return 1;
                 }
             }
+
             Err(e) => {
                 log_error(format!("Cannot read confirmation: {}", e));
                 return 1;
             }
         }
     }
+
     let home = match env::var_os("HOME") {
         Some(home) => PathBuf::from(home),
         None => {
@@ -90,6 +100,7 @@ pub fn remove(package: String) -> i32 {
         log_error("Invalid package UID.");
         return 1;
     }
+
     let install_root = home.join(".local/packit.opt").join(uid);
     let safe_roots = [install_root.clone(), home.join(".local/bin")];
     log_step(format!("Removing package '{}'...", pack.uid));
@@ -102,6 +113,7 @@ pub fn remove(package: String) -> i32 {
             success = false;
             continue;
         }
+
         if let Some(parent) = path.parent() {
             let mut current = parent.to_path_buf();
             while current.starts_with(&install_root) {
@@ -111,23 +123,29 @@ pub fn remove(package: String) -> i32 {
                 }
             }
         }
+
         match fs::remove_file(path) {
             Ok(()) => {}
+
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 log_warning(format!("Already missing: {}", filename));
             }
+
             Err(error) => {
                 log_error(format!("Cannot remove '{}': {}", filename, error));
                 success = false;
             }
         }
     }
+
     for directory in directories.iter().rev() {
         match fs::remove_dir(directory) {
             Ok(()) => {}
+
             Err(error)
                 if error.kind() == io::ErrorKind::DirectoryNotEmpty
                     || error.kind() == io::ErrorKind::NotFound => {}
+
             Err(error) => {
                 log_error(format!(
                     "Cannot remove directory '{}': {}",
@@ -138,6 +156,7 @@ pub fn remove(package: String) -> i32 {
             }
         }
     }
+
     if success {
         log_success(format!("Package '{}' removed successfully.", pack.uid));
         0

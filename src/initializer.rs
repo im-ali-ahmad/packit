@@ -6,11 +6,13 @@ use std::{
     io::{Error, ErrorKind, Write},
     path::{Path, PathBuf},
 };
+
 pub enum InitializeType {
     PROJECTLOCAL,
     TARLOCAL,
     TARREMOTE,
 }
+
 fn create_file(name: &str, content: &str) -> Result<String, String> {
     let path = Path::new(name);
     let parent = path.parent().unwrap_or(Path::new(""));
@@ -38,13 +40,16 @@ fn create_file(name: &str, content: &str) -> Result<String, String> {
                 })?;
                 return Ok(filepath.to_string_lossy().to_string());
             }
+
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 counter += 1;
             }
+
             Err(e) => return Err(e.to_string()),
         }
     }
 }
+
 pub fn initialize(init_type: InitializeType, url: String) -> i32 {
     log_step("Initializing Packit configuration.");
     let (package_type, content) = match init_type {
@@ -129,6 +134,7 @@ license = \"MIT\"
             log_success(format!("Configuration created: '{}'.", path));
             0
         }
+
         Err(e) => {
             log_error(format!("Cannot create configuration: {}", e));
             1

@@ -3,6 +3,7 @@ use crate::{
     installer_manifest,
     utils::*,
 };
+
 use flate2::{Compression, write::GzEncoder};
 use rayon::prelude::*;
 use reqwest::blocking::Client;
@@ -13,6 +14,7 @@ use std::{
     path::{Component, Path, PathBuf},
     time::{Duration, Instant},
 };
+
 use tar::{Archive, Builder};
 use tempfile::{NamedTempFile, TempDir};
 use walkdir::WalkDir;
@@ -20,6 +22,7 @@ const MAX_ARCHIVE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_SIZE: u64 = 8 * 1024 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: u64 = 300;
 const PROGRESS_INTERVAL: u64 = 1024 * 1024;
+
 #[derive(Debug, Deserialize, Clone)]
 struct Manifest {
     r#type: String,
@@ -30,21 +33,25 @@ struct Manifest {
     commands: Vec<Command>,
     project: Project,
 }
+
 #[derive(Debug, Deserialize, Clone)]
 struct Files {
     base: String,
     extra: Vec<ExtraFile>,
 }
+
 #[derive(Debug, Deserialize, Clone)]
 struct ExtraFile {
     source: String,
     dest: String,
 }
+
 #[derive(Debug, Deserialize, Clone)]
 struct Command {
     file: String,
     name: String,
 }
+
 #[derive(Debug, Deserialize, Clone)]
 struct Project {
     uid: String,
@@ -54,6 +61,7 @@ struct Project {
     version: String,
     license: String,
 }
+
 fn format_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = bytes as f64;
@@ -62,8 +70,10 @@ fn format_size(bytes: u64) -> String {
         size /= 1024.0;
         unit += 1;
     }
+
     format!("{:.2} {}", size, UNITS[unit])
 }
+
 fn format_duration(duration: Duration) -> String {
     if duration.as_secs() >= 60 {
         format!(
@@ -75,6 +85,7 @@ fn format_duration(duration: Duration) -> String {
         format!("{:.2}s", duration.as_secs_f64())
     }
 }
+
 fn parse_version(manifest: &mut Manifest, parent: &Path) -> Result<Manifest, String> {
     let version = &manifest.project.version;
     if let Some(raw_cmd) = version
@@ -103,6 +114,7 @@ fn parse_version(manifest: &mut Manifest, parent: &Path) -> Result<Manifest, Str
                 return Err("Command execution aborted by user.".into());
             }
         }
+
         let output = std::process::Command::new("bash")
             .arg("-c")
             .arg(&cmd)
@@ -114,14 +126,18 @@ fn parse_version(manifest: &mut Manifest, parent: &Path) -> Result<Manifest, Str
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
+
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         if stdout.is_empty() {
             return Err("Version command returned an empty value.".into());
         }
+
         manifest.project.version = stdout;
     }
+
     Ok(manifest.clone())
 }
+
 fn parse_manifest(path: &str) -> Result<(Manifest, PathBuf), String> {
     log_step(format!("Loading manifest '{}'.", path));
     let content =
@@ -137,21 +153,26 @@ fn parse_manifest(path: &str) -> Result<(Manifest, PathBuf), String> {
     log_log(format!("UID: {}", manifest.project.uid));
     Ok((manifest, manifest_path))
 }
+
 fn validate_relative_path(path: &str) -> Result<PathBuf, String> {
     let path = Path::new(path);
     if path.as_os_str().is_empty() {
         return Err("Path cannot be empty.".into());
     }
+
     for component in path.components() {
         match component {
             Component::Normal(_) | Component::CurDir => {}
+
             _ => {
                 return Err(format!("Invalid relative path '{}'.", path.display()));
             }
         }
     }
+
     Ok(path.to_path_buf())
 }
+
 fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let relative = validate_relative_path(relative)?;
     let canonical_root = root
@@ -167,12 +188,15 @@ fn resolve_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
             path.display()
         ));
     }
+
     Ok(canonical_path)
 }
+
 fn cleanup_output_dir(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Ok(());
     }
+
     let metadata = fs::symlink_metadata(path)
         .map_err(|e| format!("Cannot inspect output '{}': {}", path.display(), e))?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
@@ -181,11 +205,13 @@ fn cleanup_output_dir(path: &Path) -> Result<(), String> {
             path.display()
         ));
     }
+
     fs::remove_dir_all(path)
         .map_err(|e| format!("Cannot remove output '{}': {}", path.display(), e))?;
     log_success(format!("Removed temporary output '{}'.", path.display()));
     Ok(())
 }
+
 fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
     log_step(format!(
         "Copying directory '{}' -> '{}'.",
@@ -195,6 +221,7 @@ fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
     if !src.is_dir() {
         return Err(format!("Source '{}' is not a directory.", src.display()));
     }
+
     let src = src
         .canonicalize()
         .map_err(|e| format!("Cannot resolve source directory: {}", e))?;
@@ -208,6 +235,7 @@ fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
     if dest_absolute.starts_with(&src) {
         return Err("Destination cannot be inside the source directory.".into());
     }
+
     let mut directories = Vec::new();
     let mut files = Vec::new();
     for entry in WalkDir::new(&src).follow_links(false) {
@@ -216,6 +244,7 @@ fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
         if path == src {
             continue;
         }
+
         let relative = path.strip_prefix(&src).map_err(|e| e.to_string())?;
         let destination = dest_absolute.join(relative);
         let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
@@ -227,11 +256,13 @@ fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
             return Err(format!("Unsupported file type: '{}'.", path.display()));
         }
     }
+
     fs::create_dir_all(&dest_absolute).map_err(|e| format!("Cannot create destination: {}", e))?;
     for directory in directories {
         fs::create_dir_all(&directory)
             .map_err(|e| format!("Cannot create directory '{}': {}", directory.display(), e))?;
     }
+
     let total_files = files.len();
     let total_size: u64 = files.iter().map(|(_, _, size)| *size).sum();
     log_step(format!(
@@ -260,6 +291,7 @@ fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
     for result in results {
         result?;
     }
+
     log_success(format!(
         "Copied {} of {} files ({}).",
         copied.load(std::sync::atomic::Ordering::Relaxed),
@@ -268,6 +300,7 @@ fn copy_dir_content(src: &Path, dest: &Path) -> Result<(), String> {
     ));
     Ok(())
 }
+
 fn valid_filename_component(value: &str) -> bool {
     !value.is_empty()
         && value != "."
@@ -276,6 +309,7 @@ fn valid_filename_component(value: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
+
 fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Result<(), String> {
     let mut entries = WalkDir::new(src)
         .follow_links(false)
@@ -291,6 +325,7 @@ fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Resul
         if path == src {
             continue;
         }
+
         let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
         if metadata.file_type().is_symlink() {
             return Err(format!(
@@ -298,6 +333,7 @@ fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Resul
                 path.display()
             ));
         }
+
         if metadata.is_dir() {
             directories.push(path.to_path_buf());
         } else if metadata.is_file() {
@@ -309,6 +345,7 @@ fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Resul
             return Err(format!("Unsupported file type: '{}'.", path.display()));
         }
     }
+
     log_step(format!(
         "Archiving {} files and {} directories ({}).",
         files.len(),
@@ -321,6 +358,7 @@ fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Resul
             .append_dir(relative, &directory)
             .map_err(|e| format!("Cannot archive directory: {}", e))?;
     }
+
     let mut processed = 0u64;
     let mut last_percent = 0u64;
     for (path, size) in files {
@@ -339,14 +377,17 @@ fn append_directory(archive: &mut Builder<GzEncoder<File>>, src: &Path) -> Resul
             progress(&"Archiving...".to_string(), last_percent as u8);
         }
     }
+
     if last_percent == 0 {
         log_success("Archive completed.");
     } else {
         println!();
     }
+
     log_success("Archive entries written successfully.");
     Ok(())
 }
+
 fn build_cache(src: &Path, manifest: &Manifest) -> Result<TempDir, String> {
     let started = Instant::now();
     log_step("Building package cache.");
@@ -356,11 +397,13 @@ fn build_cache(src: &Path, manifest: &Manifest) -> Result<TempDir, String> {
     if !src.is_dir() {
         return Err("Source path must be a directory.".into());
     }
+
     if !valid_filename_component(&manifest.project.uid)
         || !valid_filename_component(&manifest.project.version)
     {
         return Err("Invalid project UID or version.".into());
     }
+
     let cache = tempfile::tempdir()
         .map_err(|e| format!("Cannot create temporary cache directory: {}", e))?;
     log_log(format!("Cache directory: {}", cache.path().display()));
@@ -371,6 +414,7 @@ fn build_cache(src: &Path, manifest: &Manifest) -> Result<TempDir, String> {
         fs::remove_file(&manifest_file)
             .map_err(|e| format!("Cannot remove previous manifest: {}", e))?;
     }
+
     log_step("Validating command files.");
     let mut commands = Vec::with_capacity(manifest.commands.len());
     for command in &manifest.commands {
@@ -385,11 +429,13 @@ fn build_cache(src: &Path, manifest: &Manifest) -> Result<TempDir, String> {
                 command.file
             ));
         }
+
         commands.push(installer_manifest::Command {
             file: command.file.clone(),
             name: command.name.clone(),
         });
     }
+
     log_step("Calculating project hash.");
     let hash = hash_directory(cache.path())
         .map_err(|e| format!("Cannot hash project directory: {}", e))?;
@@ -421,6 +467,7 @@ fn build_cache(src: &Path, manifest: &Manifest) -> Result<TempDir, String> {
     ));
     Ok(cache)
 }
+
 fn archive_cache(src: &Path, output_dir: &Path, manifest: &Manifest) -> Result<PathBuf, String> {
     let started = Instant::now();
     log_step("Creating package archive.");
@@ -430,17 +477,20 @@ fn archive_cache(src: &Path, output_dir: &Path, manifest: &Manifest) -> Result<P
     if !src.is_dir() {
         return Err("Cache path must be a directory.".into());
     }
+
     if !valid_filename_component(&manifest.project.uid)
         || !valid_filename_component(&manifest.project.version)
     {
         return Err("Invalid project UID or version.".into());
     }
+
     let output_dir = output_dir
         .canonicalize()
         .map_err(|e| format!("Cannot resolve package output directory: {}", e))?;
     if !output_dir.is_dir() {
         return Err("Package output path must be a directory.".into());
     }
+
     let output_path = output_dir.join(format!(
         "{}-{}.pack",
         manifest.project.uid, manifest.project.version
@@ -477,6 +527,7 @@ fn archive_cache(src: &Path, output_dir: &Path, manifest: &Manifest) -> Result<P
     ));
     Ok(output_path)
 }
+
 fn install_package(src: TempDir, _manifest: &Manifest) -> Result<(), String> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -485,6 +536,7 @@ fn install_package(src: TempDir, _manifest: &Manifest) -> Result<(), String> {
     let bin_dir = home.join(BIN_DIR);
     install_package_from_dir(src, &install_root, &bin_dir)
 }
+
 fn prepare_output_dir(path: &Path) -> Result<(), String> {
     log_step(format!("Preparing output directory '{}'.", path.display()));
     if path.exists() {
@@ -495,14 +547,17 @@ fn prepare_output_dir(path: &Path) -> Result<(), String> {
                 path.display()
             ));
         }
+
         log_warning("Removing previous output directory.");
         fs::remove_dir_all(path)
             .map_err(|e| format!("Cannot remove previous output directory: {}", e))?;
     }
+
     fs::create_dir_all(path).map_err(|e| format!("Cannot create output directory: {}", e))?;
     log_success("Output directory ready.");
     Ok(())
 }
+
 fn build_project_contents(
     manifest: &Manifest,
     project_path: &Path,
@@ -520,6 +575,7 @@ fn build_project_contents(
     if !project_path.is_dir() {
         return Err("Project path is not a directory.".into());
     }
+
     log_log(format!("Project base: {}", project_path.display()));
     log_step("Resolving base files.");
     let base_path = resolve_path(&project_path, &files.base)?;
@@ -529,6 +585,7 @@ fn build_project_contents(
             base_path.display()
         ));
     }
+
     log_log(format!("Base directory: {}", base_path.display()));
     prepare_output_dir(out_path)?;
     log_step("Copying base files.");
@@ -552,6 +609,7 @@ fn build_project_contents(
                     destination.display()
                 ));
             }
+
             copy_dir_content(&source, &destination)?;
         } else if source.is_file() {
             let parent = destination
@@ -571,12 +629,14 @@ fn build_project_contents(
             return Err(format!("Unsupported extra file '{}'.", source.display()));
         }
     }
+
     log_success(format!(
         "Project files prepared in {}.",
         format_duration(started.elapsed())
     ));
     Ok(())
 }
+
 fn build_project_local(
     manifest: &Manifest,
     manifest_file_path: &Path,
@@ -607,6 +667,7 @@ fn build_project_local(
                 project_path.display()
             ));
         }
+
         log_log(format!("Project directory: {}", project_path.display()));
         let mut local_manifest = manifest.clone();
         let local_manifest = parse_version(&mut local_manifest, &project_path)?;
@@ -628,25 +689,30 @@ fn build_project_local(
             } else {
                 log_success("Direct installation completed.");
             }
+
             log_log(format!(
                 "Total build time: {}.",
                 format_duration(started.elapsed())
             ));
             0
         }
+
         (Ok(package), Err(e)) => {
             log_warning("Build completed with cleanup error.");
             if let Some(path) = package {
                 log_log(format!("Package created: {}", path.display()));
             }
+
             log_error(e);
             1
         }
+
         (Err(e), cleanup) => {
             log_error(format!("Build failed: {}", e));
             if let Err(cleanup_error) = cleanup {
                 log_error(format!("Cleanup failed: {}", cleanup_error));
             }
+
             log_log(format!(
                 "Elapsed time: {}.",
                 format_duration(started.elapsed())
@@ -655,6 +721,7 @@ fn build_project_local(
         }
     }
 }
+
 fn validate_archive(archive: &mut Archive<Box<dyn Read + Send>>) -> Result<u64, String> {
     log_step("Validating archive entries.");
     let entries = archive
@@ -670,14 +737,17 @@ fn validate_archive(archive: &mut Archive<Box<dyn Read + Send>>) -> Result<u64, 
         if path.to_string_lossy().contains('\\') {
             return Err(format!("Unsafe archive path '{}'.", path.display()));
         }
+
         for component in path.components() {
             match component {
                 Component::Normal(_) | Component::CurDir => {}
+
                 _ => {
                     return Err(format!("Unsafe archive path '{}'.", path.display()));
                 }
             }
         }
+
         let kind = entry.header().entry_type();
         if kind.is_file() {
             let size = entry
@@ -691,8 +761,10 @@ fn validate_archive(archive: &mut Archive<Box<dyn Read + Send>>) -> Result<u64, 
                 return Err("Archive exceeds the maximum extracted size.".into());
             }
         }
+
         count += 1;
     }
+
     log_success(format!("Validated {} archive entries.", count));
     log_log(format!(
         "Total extracted size: {}.",
@@ -700,6 +772,7 @@ fn validate_archive(archive: &mut Archive<Box<dyn Read + Send>>) -> Result<u64, 
     ));
     Ok(total_size)
 }
+
 fn build_from_archive(
     manifest: &Manifest,
     archive_path: &Path,
@@ -713,10 +786,12 @@ fn build_from_archive(
             archive_path.display()
         ));
     }
+
     let archive_size = fs::metadata(archive_path).map_err(|e| e.to_string())?.len();
     if archive_size > MAX_ARCHIVE_SIZE {
         return Err("Archive exceeds the maximum allowed size.".into());
     }
+
     log_log(format!("Archive: {}", archive_path.display()));
     log_log(format!("Archive size: {}", format_size(archive_size)));
     log_step("Checking archive integrity and safety.");
@@ -775,6 +850,7 @@ fn build_from_archive(
     log_success("Archive build completed successfully.");
     Ok(result)
 }
+
 fn build_tar_local(manifest: &Manifest, direct_install: bool) -> i32 {
     let started = Instant::now();
     log_step("Starting local TAR build.");
@@ -810,12 +886,14 @@ fn build_tar_local(manifest: &Manifest, direct_install: bool) -> i32 {
             } else {
                 log_success("Direct installation completed.");
             }
+
             log_log(format!(
                 "Total build time: {}.",
                 format_duration(started.elapsed())
             ));
             0
         }
+
         Err(e) => {
             log_error(format!("Build failed: {}", e));
             log_log(format!(
@@ -826,6 +904,7 @@ fn build_tar_local(manifest: &Manifest, direct_install: bool) -> i32 {
         }
     }
 }
+
 fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u64, String> {
     log_step(format!("Downloading '{}'.", url));
     let mut response = client
@@ -838,15 +917,18 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
             response.status()
         ));
     }
+
     let content_length = response.content_length();
     if let Some(length) = content_length {
         if length > MAX_ARCHIVE_SIZE {
             return Err("Remote archive exceeds the maximum allowed size.".into());
         }
+
         log_log(format!("Remote file size: {}", format_size(length)));
     } else {
         log_warning("Remote file size is unknown.");
     }
+
     let mut file = File::create(destination)
         .map_err(|e| format!("Cannot create downloaded archive: {}", e))?;
     let mut buffer = [0u8; 64 * 1024];
@@ -860,12 +942,14 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
         if count == 0 {
             break;
         }
+
         downloaded = downloaded
             .checked_add(count as u64)
             .ok_or_else(|| "Download size overflow.".to_string())?;
         if downloaded > MAX_ARCHIVE_SIZE {
             return Err("Downloaded archive exceeds the maximum allowed size.".into());
         }
+
         file.write_all(&buffer[..count])
             .map_err(|e| format!("Cannot write downloaded archive: {}", e))?;
         match content_length {
@@ -876,13 +960,16 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
                     progress(&"Downloading...".to_string(), last_percent as u8);
                 }
             }
+
             _ if downloaded.saturating_sub(last_reported) >= PROGRESS_INTERVAL => {
                 log_log(format!("Downloaded: {}", format_size(downloaded)));
                 last_reported = downloaded;
             }
+
             _ => {}
         }
     }
+
     file.flush()
         .map_err(|e| format!("Cannot flush downloaded archive: {}", e))?;
     if let Some(total) = content_length {
@@ -893,15 +980,19 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
                 format_size(downloaded)
             ));
         }
+
         while last_percent < 100 {
             last_percent += 1;
             progress(&"Downloading...".to_string(), last_percent as u8);
         }
+
         println!();
     }
+
     log_success(format!("Download completed: {}.", format_size(downloaded)));
     Ok(downloaded)
 }
+
 fn build_tar_remote(manifest: &Manifest, direct_install: bool) -> i32 {
     let started = Instant::now();
     log_step("Starting remote TAR build.");
@@ -933,12 +1024,14 @@ fn build_tar_remote(manifest: &Manifest, direct_install: bool) -> i32 {
             } else {
                 log_success("Direct installation completed.");
             }
+
             log_log(format!(
                 "Total build time: {}.",
                 format_duration(started.elapsed())
             ));
             0
         }
+
         Err(e) => {
             log_error(format!("Build failed: {}", e));
             log_log(format!(
@@ -949,6 +1042,7 @@ fn build_tar_remote(manifest: &Manifest, direct_install: bool) -> i32 {
         }
     }
 }
+
 fn run_prebuild_command(cmd: &String, manifest_file_path: &Path) -> Result<(), String> {
     let command = cmd.replace(
         "$PARENT",
@@ -974,6 +1068,7 @@ fn run_prebuild_command(cmd: &String, manifest_file_path: &Path) -> Result<(), S
             return Err("Command execution aborted by user.".into());
         }
     }
+
     let status = std::process::Command::new("sh")
         .arg("-c")
         .arg(command)
@@ -982,8 +1077,10 @@ fn run_prebuild_command(cmd: &String, manifest_file_path: &Path) -> Result<(), S
     if !status.success() {
         return Err(format!("Command exited with error: {}", status));
     }
+
     Ok(())
 }
+
 pub fn build(path: String, direct_install: bool) -> i32 {
     let started = Instant::now();
     log_step("Packit build started.");
@@ -997,6 +1094,7 @@ pub fn build(path: String, direct_install: bool) -> i32 {
                 }
             };
         }
+
         match manifest.r#type.as_str() {
             "PROJECTLOCAL" => Ok(build_project_local(
                 &manifest,
@@ -1027,5 +1125,6 @@ pub fn build(path: String, direct_install: bool) -> i32 {
             format_duration(started.elapsed())
         ));
     }
+
     code
 }

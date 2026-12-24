@@ -1,7 +1,9 @@
 use crate::{installed_manifest::Package, utils::*};
 use std::{fs, path::PathBuf};
+
 const INSTALL_DIR: &str = ".local/packit.opt";
 const INSTALL_MANIFEST: &str = "packit-manifest.toml";
+
 pub fn find_all() {
     log_step("Searching installed packages.");
     let home = match std::env::var_os("HOME") {
@@ -39,6 +41,7 @@ pub fn find_all() {
         if metadata.file_type().is_symlink() || !metadata.is_dir() {
             continue;
         }
+
         let manifest_path = entry_path.join(INSTALL_MANIFEST);
         let content = match fs::read_to_string(&manifest_path) {
             Ok(content) => content,
@@ -69,13 +72,16 @@ pub fn find_all() {
             ));
             continue;
         }
+
         packages.push(package);
     }
+
     packages.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     if packages.is_empty() {
         log_warning("No packages installed.");
         return;
     }
+
     log_success(format!("Found {} installed packages.", packages.len()));
     let name_width = packages
         .iter()
@@ -118,6 +124,7 @@ pub fn find_all() {
         );
     }
 }
+
 pub fn find_raw(package: String) -> Result<Package, String> {
     if package.is_empty()
         || package == "."
@@ -128,6 +135,7 @@ pub fn find_raw(package: String) -> Result<Package, String> {
     {
         return Err("Invalid package UID.".into());
     }
+
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .ok_or_else(|| "Cannot determine HOME directory.".to_string())?;
@@ -137,18 +145,21 @@ pub fn find_raw(package: String) -> Result<Package, String> {
     if root_metadata.file_type().is_symlink() || !root_metadata.is_dir() {
         return Err("Invalid installation directory.".into());
     }
+
     let package_dir = install_root.join(&package);
     let package_metadata = fs::symlink_metadata(&package_dir)
         .map_err(|_| format!("No such package found: '{}'.", package))?;
     if package_metadata.file_type().is_symlink() || !package_metadata.is_dir() {
         return Err(format!("Invalid package directory '{}'.", package));
     }
+
     let manifest_path = package_dir.join(INSTALL_MANIFEST);
     let manifest_metadata = fs::symlink_metadata(&manifest_path)
         .map_err(|_| format!("Package manifest '{}' was not found.", package))?;
     if manifest_metadata.file_type().is_symlink() || !manifest_metadata.is_file() {
         return Err("Invalid package manifest.".into());
     }
+
     let content = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("Cannot read package manifest: {}", e))?;
     let item: Package =
@@ -156,8 +167,10 @@ pub fn find_raw(package: String) -> Result<Package, String> {
     if item.uid != package {
         return Err("Package UID does not match its installation directory.".into());
     }
+
     Ok(item)
 }
+
 pub fn find(package: String) -> i32 {
     log_step(format!("Searching for package '{}'.", package));
     match find_raw(package) {
@@ -176,6 +189,7 @@ pub fn find(package: String) -> i32 {
             );
             0
         }
+
         Err(msg) => {
             log_error(msg);
             1

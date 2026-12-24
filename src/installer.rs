@@ -11,9 +11,11 @@ use std::{
     path::{Component, Path, PathBuf},
     time::Duration,
 };
+
 use tar::Archive;
 use tempfile::{Builder, TempDir};
 use walkdir::WalkDir;
+
 const MAX_ARCHIVE_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_EXTRACTED_SIZE: u64 = 8 * 1024 * 1024 * 1024;
 pub const INSTALL_DIR: &str = ".local/packit.opt";
@@ -21,6 +23,7 @@ pub const BIN_DIR: &str = ".local/bin";
 const INSTALL_MANIFEST: &str = "packit-manifest.toml";
 const DOWNLOAD_TIMEOUT: u64 = 300;
 const PROGRESS_INTERVAL: u64 = 1024 * 1024;
+
 fn valid_component(value: &str) -> bool {
     !value.is_empty()
         && value != "."
@@ -29,19 +32,24 @@ fn valid_component(value: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
+
 fn validate_relative_path(value: &str) -> Result<PathBuf, String> {
     if value.is_empty() || value.contains('\\') {
         return Err(format!("Invalid relative path '{}'.", value));
     }
+
     let path = Path::new(value);
     for component in path.components() {
         match component {
             Component::Normal(_) | Component::CurDir => {}
+
             _ => return Err(format!("Unsafe path '{}'.", value)),
         }
     }
+
     Ok(path.to_path_buf())
 }
+
 fn hash_directory(root: &Path) -> Result<String, String> {
     let mut entries: Vec<_> = WalkDir::new(root)
         .follow_links(false)
@@ -60,6 +68,7 @@ fn hash_directory(root: &Path) -> Result<String, String> {
         if relative == Path::new(INSTALL_MANIFEST) {
             continue;
         }
+
         let path = relative.to_string_lossy();
         hasher.update((path.len() as u64).to_le_bytes());
         hasher.update(path.as_bytes());
@@ -83,6 +92,7 @@ fn hash_directory(root: &Path) -> Result<String, String> {
                 if count == 0 {
                     break;
                 }
+
                 hasher.update(&buffer[..count]);
             }
         } else {
@@ -92,9 +102,11 @@ fn hash_directory(root: &Path) -> Result<String, String> {
             ));
         }
     }
+
     let digest = hasher.finalize();
     Ok(digest.iter().map(|b| format!("{:02x}", b)).collect())
 }
+
 fn validate_archive(archive_path: &Path) -> Result<(), String> {
     let file = File::open(archive_path).map_err(|e| format!("Cannot open package: {}", e))?;
     let decoder = GzDecoder::new(file);
@@ -114,19 +126,24 @@ fn validate_archive(archive_path: &Path) -> Result<(), String> {
         if path.to_string_lossy().contains('\\') {
             return Err(format!("Unsafe archive path '{}'.", path.display()));
         }
+
         for component in path.components() {
             match component {
                 Component::Normal(_) | Component::CurDir => {}
+
                 _ => return Err(format!("Unsafe archive path '{}'.", path.display())),
             }
         }
+
         if !paths.insert(path.clone()) {
             return Err(format!("Duplicate archive entry '{}'.", path.display()));
         }
+
         let kind = entry.header().entry_type();
         if !kind.is_file() && !kind.is_dir() {
             return Err(format!("Unsupported archive entry '{}'.", path.display()));
         }
+
         if kind.is_file() {
             let size = entry
                 .header()
@@ -139,12 +156,15 @@ fn validate_archive(archive_path: &Path) -> Result<(), String> {
                 return Err("Package exceeds the maximum extracted size.".into());
             }
         }
+
         count += 1;
     }
+
     log_log(format!("Validated {} archive entries.", count));
     log_log(format!("Extracted size: {} bytes.", total_size));
     Ok(())
 }
+
 fn extract_tar(archive_path: &Path, output_dir: &Path) -> Result<(), String> {
     validate_archive(archive_path)?;
     let file = File::open(archive_path).map_err(|e| format!("Cannot reopen package: {}", e))?;
@@ -155,6 +175,7 @@ fn extract_tar(archive_path: &Path, output_dir: &Path) -> Result<(), String> {
         .map_err(|e| format!("Cannot extract package: {}", e))?;
     Ok(())
 }
+
 fn read_manifest(root: &Path) -> Result<Manifest, String> {
     let path = root.join(INSTALL_MANIFEST);
     let metadata = fs::symlink_metadata(&path).map_err(|_| {
@@ -166,6 +187,7 @@ fn read_manifest(root: &Path) -> Result<Manifest, String> {
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Err("Invalid installer manifest.".into());
     }
+
     let content =
         fs::read_to_string(&path).map_err(|e| format!("Cannot read installer manifest: {}", e))?;
     let manifest: Manifest =
@@ -173,11 +195,14 @@ fn read_manifest(root: &Path) -> Result<Manifest, String> {
     if !valid_component(&manifest.project.uid) {
         return Err("Invalid package UID in installer manifest.".into());
     }
+
     if manifest.project.name.trim().is_empty() || manifest.project.version.trim().is_empty() {
         return Err("Invalid project metadata in installer manifest.".into());
     }
+
     Ok(manifest)
 }
+
 fn verify_hash(root: &Path, expected: &str) -> Result<(), String> {
     log_step("Verifying package SHA-512.");
     let actual = hash_directory(root)?;
@@ -187,9 +212,11 @@ fn verify_hash(root: &Path, expected: &str) -> Result<(), String> {
             expected, actual
         ));
     }
+
     log_success("SHA-512 verification successful.");
     Ok(())
 }
+
 fn validate_commands(root: &Path, manifest: &Manifest) -> Result<(), String> {
     let canonical_root = root
         .canonicalize()
@@ -199,9 +226,11 @@ fn validate_commands(root: &Path, manifest: &Manifest) -> Result<(), String> {
         if !valid_component(&command.name) {
             return Err(format!("Invalid command name '{}'.", command.name));
         }
+
         if !names.insert(command.name.clone()) {
             return Err(format!("Duplicate command name '{}'.", command.name));
         }
+
         let relative = validate_relative_path(&command.file)?;
         let path = canonical_root.join(relative);
         let canonical_path = path
@@ -213,14 +242,17 @@ fn validate_commands(root: &Path, manifest: &Manifest) -> Result<(), String> {
                 command.name
             ));
         }
+
         let metadata = fs::symlink_metadata(&canonical_path)
             .map_err(|e| format!("Cannot inspect command '{}': {}", command.name, e))?;
         if !metadata.is_file() || metadata.file_type().is_symlink() {
             return Err(format!("Command '{}' is not a regular file.", command.name));
         }
     }
+
     Ok(())
 }
+
 fn confirm_replacement(name: &str, version: &str) -> Result<bool, String> {
     let stdin = io::stdin();
     log_warning(format!(
@@ -243,6 +275,7 @@ fn confirm_replacement(name: &str, version: &str) -> Result<bool, String> {
         Ok(false)
     }
 }
+
 fn ensure_real_directory(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -250,16 +283,20 @@ fn ensure_real_directory(path: &Path) -> Result<(), String> {
                 return Err(format!("'{}' is not a regular directory.", path.display()));
             }
         }
+
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             fs::create_dir_all(path)
                 .map_err(|e| format!("Cannot create '{}': {}", path.display(), e))?;
         }
+
         Err(e) => {
             return Err(format!("Cannot inspect '{}': {}", path.display(), e));
         }
     }
+
     Ok(())
 }
+
 fn prepare_links(
     bin_dir: &Path,
     install_path: &Path,
@@ -277,11 +314,13 @@ fn prepare_links(
                         link.display()
                     ));
                 }
+
                 let old_target = fs::read_link(&link)
                     .map_err(|e| format!("Cannot inspect existing link: {}", e))?;
                 if !old_install {
                     return Err(format!("Command link '{}' already exists.", link.display()));
                 }
+
                 let resolved = if old_target.is_absolute() {
                     old_target.clone()
                 } else {
@@ -299,8 +338,10 @@ fn prepare_links(
                         link.display()
                     ));
                 }
+
                 Some(old_target)
             }
+
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
                 return Err(format!("Cannot inspect command link: {}", e));
@@ -308,8 +349,10 @@ fn prepare_links(
         };
         links.push((link, previous));
     }
+
     Ok(links)
 }
+
 fn copy_directory_contents(src: &Path, dst: &Path) -> Result<(), String> {
     for entry in WalkDir::new(src).min_depth(1).follow_links(false) {
         let entry = entry.map_err(|e| format!("Cannot walk cache directory: {}", e))?;
@@ -328,6 +371,7 @@ fn copy_directory_contents(src: &Path, dst: &Path) -> Result<(), String> {
                     format!("Cannot create directory '{}': {}", parent.display(), e)
                 })?;
             }
+
             fs::copy(entry.path(), &destination)
                 .map_err(|e| format!("Cannot copy '{}': {}", entry.path().display(), e))?;
             let permissions = fs::metadata(entry.path())
@@ -347,8 +391,10 @@ fn copy_directory_contents(src: &Path, dst: &Path) -> Result<(), String> {
             ));
         }
     }
+
     Ok(())
 }
+
 fn write_installed_manifest(
     install_path: &Path,
     bin_dir: &Path,
@@ -373,17 +419,20 @@ fn write_installed_manifest(
                 .push(entry.path().to_string_lossy().to_string());
         }
     }
+
     for command in &manifest.commands {
         package
             .files
             .push(bin_dir.join(&command.name).to_string_lossy().to_string());
     }
+
     let content = toml::to_string_pretty(&package)
         .map_err(|e| format!("Cannot serialize installed manifest: {}", e))?;
     fs::write(install_path.join(INSTALL_MANIFEST), content)
         .map_err(|e| format!("Cannot write installed manifest: {}", e))?;
     Ok(())
 }
+
 fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> Result<(), String> {
     let archive_size = fs::metadata(archive_path)
         .map_err(|e| format!("Cannot inspect package: {}", e))?
@@ -391,6 +440,7 @@ fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> 
     if archive_size > MAX_ARCHIVE_SIZE {
         return Err("Package exceeds the maximum archive size.".into());
     }
+
     ensure_real_directory(install_root)?;
     ensure_real_directory(bin_dir)?;
     let temp_dir = Builder::new()
@@ -402,6 +452,7 @@ fn install_package(archive_path: &Path, install_root: &Path, bin_dir: &Path) -> 
     log_step("Reading installer manifest.");
     install_package_from_dir(temp_dir, install_root, bin_dir)
 }
+
 pub fn install_package_from_dir(
     temp_dir: TempDir,
     install_root: &Path,
@@ -424,8 +475,10 @@ pub fn install_package_from_dir(
                     install_path.display()
                 ));
             }
+
             true
         }
+
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => {
             return Err(format!("Cannot inspect installation: {}", e));
@@ -434,6 +487,7 @@ pub fn install_package_from_dir(
     if old_install && !confirm_replacement(&manifest.project.name, &manifest.project.version)? {
         return Err("Installation cancelled.".into());
     }
+
     let links = prepare_links(bin_dir, &install_path, &manifest, old_install)?;
     log_step("Preparing installation staging directory.");
     let staging_dir = Builder::new()
@@ -455,11 +509,13 @@ pub fn install_package_from_dir(
             let _ = fs::remove_dir_all(&staging_path);
             return Err(format!("Cannot prepare backup directory: {}", e));
         }
+
         if let Err(e) = fs::rename(&install_path, &backup) {
             let _ = fs::remove_dir_all(&backup);
             let _ = fs::remove_dir_all(&staging_path);
             return Err(format!("Cannot back up existing installation: {}", e));
         }
+
         Some(backup)
     } else {
         None
@@ -474,6 +530,7 @@ pub fn install_package_from_dir(
                 fs::remove_file(link).map_err(|e| format!("Cannot replace command link: {}", e))?;
                 removed_links.push((link.clone(), previous.clone()));
             }
+
             let command = manifest
                 .commands
                 .iter()
@@ -491,6 +548,7 @@ pub fn install_package_from_dir(
                 )
             })?;
         }
+
         log_step("Installing manifest.");
         write_installed_manifest(&install_path, bin_dir, &manifest)?;
         Ok(())
@@ -499,18 +557,22 @@ pub fn install_package_from_dir(
         for link in created_links {
             let _ = fs::remove_file(link);
         }
+
         let _ = fs::remove_dir_all(&install_path);
         if let Some(backup) = &backup_dir {
             let _ = fs::rename(backup, &install_path);
         }
+
         for (link, previous) in removed_links {
             if let Some(target) = previous {
                 let _ = symlink(target, link);
             }
         }
+
         let _ = fs::remove_dir_all(&staging_path);
         return Err(format!("Installation failed: {}", error));
     }
+
     if let Some(backup) = backup_dir {
         if let Err(e) = fs::remove_dir_all(&backup) {
             log_warning(format!(
@@ -520,17 +582,20 @@ pub fn install_package_from_dir(
             ));
         }
     }
+
     if let Some(script) = manifest.postinstall {
         if let Err(err) = run_postinstall_command(&script, &install_path) {
             log_error(format!("Cannot run '{}': {}", script, err));
             log_log("To finish installation, you can run this later.");
         }
     }
+
     log_success("Installation completed successfully.");
     log_log(format!("Installed at: {}", install_path.display()));
     log_log(format!("Commands linked in: {}", bin_dir.display()));
     Ok(())
 }
+
 fn run_postinstall_command(cmd: &String, root: &Path) -> Result<(), String> {
     let command = cmd.replace("$PARENT", &root.to_string_lossy());
     for attempt in 1..=2 {
@@ -549,6 +614,7 @@ fn run_postinstall_command(cmd: &String, root: &Path) -> Result<(), String> {
             return Err("Command execution aborted by user.".into());
         }
     }
+
     let status = std::process::Command::new("sh")
         .arg("-c")
         .arg(command)
@@ -557,8 +623,10 @@ fn run_postinstall_command(cmd: &String, root: &Path) -> Result<(), String> {
     if !status.success() {
         return Err(format!("Command exited with error: {}", status));
     }
+
     Ok(())
 }
+
 pub fn install(path: String) -> i32 {
     log_step("Starting package installation.");
     let result = (|| -> Result<(), String> {
@@ -568,6 +636,7 @@ pub fn install(path: String) -> i32 {
         if !archive_path.is_file() {
             return Err("The provided package path is not a regular file.".into());
         }
+
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .ok_or_else(|| "Cannot determine HOME directory.".to_string())?;
@@ -580,12 +649,14 @@ pub fn install(path: String) -> i32 {
             log_success("Package installation completed.");
             0
         }
+
         Err(error) => {
             log_error(format!("Installation failed: {}", error));
             1
         }
     }
 }
+
 fn format_size(bytes: u64) -> String {
     const UNITS: &[&str] = &["B", "KiB", "MiB", "GiB", "TiB"];
     let mut size = bytes as f64;
@@ -594,8 +665,10 @@ fn format_size(bytes: u64) -> String {
         size /= 1024.0;
         unit += 1;
     }
+
     format!("{:.2} {}", size, UNITS[unit])
 }
+
 fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u64, String> {
     log_step(format!("Downloading '{}'.", url));
     let mut response = client
@@ -608,15 +681,18 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
             response.status()
         ));
     }
+
     let content_length = response.content_length();
     if let Some(length) = content_length {
         if length > MAX_ARCHIVE_SIZE {
             return Err("Remote archive exceeds the maximum allowed size.".into());
         }
+
         log_log(format!("Remote file size: {}", format_size(length)));
     } else {
         log_warning("Remote file size is unknown.");
     }
+
     let mut file = File::create(destination)
         .map_err(|e| format!("Cannot create downloaded archive: {}", e))?;
     let mut buffer = [0u8; 64 * 1024];
@@ -630,12 +706,14 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
         if count == 0 {
             break;
         }
+
         downloaded = downloaded
             .checked_add(count as u64)
             .ok_or_else(|| "Download size overflow.".to_string())?;
         if downloaded > MAX_ARCHIVE_SIZE {
             return Err("Downloaded archive exceeds the maximum allowed size.".into());
         }
+
         file.write_all(&buffer[..count])
             .map_err(|e| format!("Cannot write downloaded archive: {}", e))?;
         match content_length {
@@ -646,13 +724,16 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
                     progress(&"Downloading...".to_string(), last_percent as u8);
                 }
             }
+
             _ if downloaded.saturating_sub(last_reported) >= PROGRESS_INTERVAL => {
                 log_log(format!("Downloaded: {}", format_size(downloaded)));
                 last_reported = downloaded;
             }
+
             _ => {}
         }
     }
+
     file.flush()
         .map_err(|e| format!("Cannot flush downloaded archive: {}", e))?;
     if let Some(total) = content_length {
@@ -663,15 +744,19 @@ fn download_archive(client: &Client, url: &str, destination: &Path) -> Result<u6
                 format_size(downloaded)
             ));
         }
+
         while last_percent < 100 {
             last_percent += 1;
             progress(&"Downloading...".to_string(), last_percent as u8);
         }
+
         println!();
     }
+
     log_success(format!("Download completed: {}.", format_size(downloaded)));
     Ok(downloaded)
 }
+
 fn install_remote_download(url: String) -> Result<(tempfile::TempDir, PathBuf), String> {
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(30))
@@ -687,6 +772,7 @@ fn install_remote_download(url: String) -> Result<(tempfile::TempDir, PathBuf), 
     download_archive(&client, &url, &archive_path)?;
     Ok((temp_dir, archive_path))
 }
+
 pub fn install_remote(url: String) -> i32 {
     match install_remote_download(url) {
         Ok((_temp_dir, archive_path)) => install(archive_path.to_string_lossy().to_string()),
